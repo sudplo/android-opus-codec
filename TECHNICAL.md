@@ -19,7 +19,9 @@ The library follows a layered architecture to bridge the high-performance C sour
 
 To ensure maximum performance and avoid overhead:
 
--   **Direct Memory Access**: The library uses `malloc` for internal Opus state structures (Encoder/Decoder). These are persistent across calls until `release()` is explicitly called.
+-   **One codec per object**: Each `Opus` object owns its encoder and its decoder, which live until `encoderRelease()` / `decoderRelease()`. Releasing one object does not touch the others.
+-   **Thread safety**: The encoder and the decoder have a lock each. Releasing waits for the frame in progress; after that, encoding or decoding returns `null`.
+-   **Bounds**: The output buffer of the decoder has the size of the frame asked for, up to 120 ms. A frame with fewer samples than its size says is refused.
 -   **Buffer Conversion**: 
     -   PCM audio is often handled as `ShortArray` (16-bit linear PCM). 
     -   Encoded data is handled as `ByteArray`.
@@ -71,5 +73,6 @@ The library is pre-configured for high-reliability VoIP communication:
 
 ## 7. Safety & Stability
 
+-   **Tests**: `bash jni/test/run.sh` runs the native code on a computer with AddressSanitizer (round trips of every frame size, wrong input, random packets). CI runs it before building.
 -   **Null Safety**: The JNI layer performs rigorous checks before accessing encoder/decoder pointers. If a method is called before initialization, the library logs a descriptive error and returns gracefully instead of crashing the JVM.
 -   **Error Mapping**: Opus C error codes are mapped and logged via the Android Logcat (`CodecOpus` tag) for easier debugging during development.

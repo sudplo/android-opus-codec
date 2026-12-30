@@ -17,6 +17,9 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Test the native code (AddressSanitizer)
+        run: bash jni/test/run.sh
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:

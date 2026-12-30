@@ -2,169 +2,148 @@
 // Created by Loboda Alexey on 21.05.2020.
 //
 
-#include <string>
 #include <jni.h>
 #include "CodecOpus.h"
 #include "SamplesConverter.h"
 
-CodecOpus codec;
+//
+// Each Opus object of Kotlin owns its codecs, through a handle: the address of
+// a CodecOpus, or 0. Opus.kt never uses a handle from two threads at once, nor
+// after it is destroyed.
+//
+
+static CodecOpus *codecOf(jlong handle) {
+    return reinterpret_cast<CodecOpus *>(static_cast<intptr_t>(handle));
+}
+
+static jlong handleOf(CodecOpus *codec) {
+    return static_cast<jlong>(reinterpret_cast<intptr_t>(codec));
+}
+
+static std::vector<uint8_t> toVector(JNIEnv *env, jbyteArray array) {
+    std::vector<uint8_t> result((size_t) env->GetArrayLength(array));
+    if (!result.empty())
+        env->GetByteArrayRegion(array, 0, (jsize) result.size(), (jbyte *) result.data());
+    return result;
+}
+
+static std::vector<short> toVector(JNIEnv *env, jshortArray array) {
+    std::vector<short> result((size_t) env->GetArrayLength(array));
+    if (!result.empty())
+        env->GetShortArrayRegion(array, 0, (jsize) result.size(), result.data());
+    return result;
+}
+
+/** Null if there is nothing in it. */
+static jbyteArray toArray(JNIEnv *env, const std::vector<uint8_t> &bytes) {
+    if (bytes.empty()) return nullptr;
+    jbyteArray result = env->NewByteArray((jsize) bytes.size());
+    if (result)
+        env->SetByteArrayRegion(result, 0, (jsize) bytes.size(), (const jbyte *) bytes.data());
+    return result;
+}
+
+/** Null if there is nothing in it. */
+static jshortArray toArray(JNIEnv *env, const std::vector<short> &shorts) {
+    if (shorts.empty()) return nullptr;
+    jshortArray result = env->NewShortArray((jsize) shorts.size());
+    if (result) env->SetShortArrayRegion(result, 0, (jsize) shorts.size(), shorts.data());
+    return result;
+}
 
 //
 // Encoding
 //
 
-extern "C"
-JNIEXPORT jint JNICALL Java_com_theeasiestway_opus_Opus_encoderInit(JNIEnv *env, jobject thiz, jint sample_rate, jint num_channels, jint application) {
-    return codec.encoderInit(sample_rate, num_channels, application);
-}
-
-extern "C"
-JNIEXPORT jint JNICALL
-Java_com_theeasiestway_opus_Opus_encoderSetBitrate(JNIEnv *env, jobject thiz, jint bitrate) {
-    return codec.encoderSetBitrate(bitrate);
-}
-
-extern "C" JNIEXPORT jint JNICALL
-Java_com_theeasiestway_opus_Opus_encoderSetComplexity(JNIEnv *env, jobject thiz, jint complexity) {
-    return codec.encoderSetComplexity(complexity);
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_theeasiestway_opus_Opus_nativeEncoderCreate(JNIEnv *, jobject, jint sample_rate, jint num_channels, jint application) {
+    CodecOpus *codec = new CodecOpus();
+    if (codec->encoderInit(sample_rate, num_channels, application) != 0) {
+        delete codec;
+        return 0;
+    }
+    return handleOf(codec);
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_theeasiestway_opus_Opus_encoderSetVbr(JNIEnv *env, jobject thiz, jint vbr) {
-    return codec.encoderSetVbr(vbr);
+Java_com_theeasiestway_opus_Opus_nativeEncoderSetBitrate(JNIEnv *, jobject, jlong handle, jint bitrate) {
+    return codecOf(handle)->encoderSetBitrate(bitrate);
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_theeasiestway_opus_Opus_encoderSetDtx(JNIEnv *env, jobject thiz, jint dtx) {
-    return codec.encoderSetDtx(dtx);
+Java_com_theeasiestway_opus_Opus_nativeEncoderSetComplexity(JNIEnv *, jobject, jlong handle, jint complexity) {
+    return codecOf(handle)->encoderSetComplexity(complexity);
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_theeasiestway_opus_Opus_encoderSetFec(JNIEnv *env, jobject thiz, jint fec) {
-    return codec.encoderSetFec(fec);
+Java_com_theeasiestway_opus_Opus_nativeEncoderSetVbr(JNIEnv *, jobject, jlong handle, jint vbr) {
+    return codecOf(handle)->encoderSetVbr(vbr);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_theeasiestway_opus_Opus_nativeEncoderSetDtx(JNIEnv *, jobject, jlong handle, jint dtx) {
+    return codecOf(handle)->encoderSetDtx(dtx);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_theeasiestway_opus_Opus_nativeEncoderSetFec(JNIEnv *, jobject, jlong handle, jint fec) {
+    return codecOf(handle)->encoderSetFec(fec);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_theeasiestway_opus_Opus_encode___3BI(JNIEnv *env, jobject thiz, jbyteArray bytes, jint frame_size) {
-    jbyte *nativeBytes = env->GetByteArrayElements(bytes, 0);
-    std::vector<uint8_t> encodedData = codec.encode((uint8_t *) nativeBytes, frame_size);
-    int encodedSize = encodedData.size();
-    if (encodedSize <= 0) return nullptr;
-
-    jbyteArray result = env->NewByteArray(encodedSize);
-    env->SetByteArrayRegion(result, 0, encodedSize, (jbyte *) encodedData.data());
-    env->ReleaseByteArrayElements(bytes, nativeBytes, 0);
-
-    return result;
+Java_com_theeasiestway_opus_Opus_nativeEncodeBytes(JNIEnv *env, jobject, jlong handle, jbyteArray bytes, jint frame_size) {
+    std::vector<short> pcm = SamplesConverter::convert(toVector(env, bytes));
+    return toArray(env, codecOf(handle)->encode(pcm, frame_size));
 }
 
-extern "C"
-JNIEXPORT jshortArray JNICALL
-Java_com_theeasiestway_opus_Opus_encode___3SI(JNIEnv *env, jobject thiz, jshortArray shorts, jint frame_size) {
-    jshort *nativeShorts = env->GetShortArrayElements(shorts, 0);
-    jint length = env->GetArrayLength(shorts);
-
-    std::vector<short> encodedData = codec.encode(nativeShorts, length, frame_size);
-    int encodedSize = encodedData.size();
-    if (encodedSize <= 0) return nullptr;
-
-    jshortArray result = env->NewShortArray(encodedSize);
-    env->SetShortArrayRegion(result, 0, encodedSize, encodedData.data());
-    env->ReleaseShortArrayElements(shorts, nativeShorts, 0);
-
-    return result;
-}
-
-extern "C"
-JNIEXPORT void JNICALL
-Java_com_theeasiestway_opus_Opus_encoderRelease(JNIEnv *env, jobject thiz) {
-    codec.encoderRelease();
+extern "C" JNIEXPORT jshortArray JNICALL
+Java_com_theeasiestway_opus_Opus_nativeEncodeShorts(JNIEnv *env, jobject, jlong handle, jshortArray shorts, jint frame_size) {
+    std::vector<uint8_t> packet = codecOf(handle)->encode(toVector(env, shorts), frame_size);
+    return toArray(env, SamplesConverter::convert(packet));
 }
 
 //
 // Decoding
 //
 
-extern "C"
-JNIEXPORT jint JNICALL
-Java_com_theeasiestway_opus_Opus_decoderInit(JNIEnv *env, jobject thiz, jint sample_rate, jint num_channels) {
-    return codec.decoderInit(sample_rate, num_channels);
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_theeasiestway_opus_Opus_nativeDecoderCreate(JNIEnv *, jobject, jint sample_rate, jint num_channels) {
+    CodecOpus *codec = new CodecOpus();
+    if (codec->decoderInit(sample_rate, num_channels) != 0) {
+        delete codec;
+        return 0;
+    }
+    return handleOf(codec);
 }
 
-extern "C"
-JNIEXPORT jbyteArray JNICALL
-Java_com_theeasiestway_opus_Opus_decode___3BII(JNIEnv *env, jobject thiz, jbyteArray bytes, jint frame_size, jint fec) {
-    jbyte *nativeBytes = env->GetByteArrayElements(bytes, 0);
-    jint length = env->GetArrayLength(bytes);
-
-    std::vector<uint8_t> encodedData = codec.decode((uint8_t *) nativeBytes, length, frame_size, fec);
-    int encodedSize = encodedData.size();
-    if (encodedSize <= 0) return nullptr;
-
-    jbyteArray result = env->NewByteArray(encodedSize);
-    env->SetByteArrayRegion(result, 0, encodedSize, (jbyte *) encodedData.data());
-    env->ReleaseByteArrayElements(bytes, nativeBytes, 0);
-
-    return result;
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_theeasiestway_opus_Opus_nativeDecodeBytes(JNIEnv *env, jobject, jlong handle, jbyteArray bytes, jint frame_size, jint fec) {
+    std::vector<short> pcm = codecOf(handle)->decode(toVector(env, bytes), frame_size, fec);
+    return toArray(env, SamplesConverter::convert(pcm));
 }
 
-extern "C"
-JNIEXPORT jshortArray JNICALL
-Java_com_theeasiestway_opus_Opus_decode___3SII(JNIEnv *env, jobject thiz, jshortArray shorts, jint frame_size, jint fec) {
-    jshort *nativeShorts = env->GetShortArrayElements(shorts, 0);
-    jint length = env->GetArrayLength(shorts);
-
-    std::vector<short> encodedData = codec.decode(nativeShorts, length, frame_size, fec);
-    int encodedSize = encodedData.size();
-    if (encodedSize <= 0) return nullptr;
-
-    jshortArray result = env->NewShortArray(encodedSize);
-    env->SetShortArrayRegion(result, 0, encodedSize, encodedData.data());
-    env->ReleaseShortArrayElements(shorts, nativeShorts, 0);
-
-    return result;
+extern "C" JNIEXPORT jshortArray JNICALL
+Java_com_theeasiestway_opus_Opus_nativeDecodeShorts(JNIEnv *env, jobject, jlong handle, jshortArray shorts, jint frame_size, jint fec) {
+    std::vector<uint8_t> packet = SamplesConverter::convert(toVector(env, shorts));
+    return toArray(env, codecOf(handle)->decode(packet, frame_size, fec));
 }
 
-extern "C"
-JNIEXPORT void JNICALL
-Java_com_theeasiestway_opus_Opus_decoderRelease(JNIEnv *env, jobject thiz) {
-    codec.decoderRelease();
+/** For a handle of nativeEncoderCreate or nativeDecoderCreate, once. */
+extern "C" JNIEXPORT void JNICALL
+Java_com_theeasiestway_opus_Opus_nativeDestroy(JNIEnv *, jobject, jlong handle) {
+    delete codecOf(handle);
 }
 
 //
 // Utils
 //
 
-extern "C"
-JNIEXPORT jshortArray JNICALL
-Java_com_theeasiestway_opus_Opus_convert___3B(JNIEnv *env, jobject thiz, jbyteArray bytes) {
-    uint8_t *nativeBytes = (uint8_t *) env->GetByteArrayElements(bytes, 0);
-    jint length = env->GetArrayLength(bytes);
-
-    std::vector<short> shorts = SamplesConverter::convert(&nativeBytes, length);
-    int size = shorts.size();
-    if (!size) return nullptr;
-
-    jshortArray result = env->NewShortArray(size);
-    env->SetShortArrayRegion(result, 0, size, shorts.data());
-    env->ReleaseByteArrayElements(bytes, (jbyte *) nativeBytes, 0);
-
-    return result;
+extern "C" JNIEXPORT jshortArray JNICALL
+Java_com_theeasiestway_opus_Opus_convert___3B(JNIEnv *env, jobject, jbyteArray bytes) {
+    return toArray(env, SamplesConverter::convert(toVector(env, bytes)));
 }
 
-extern "C"
-JNIEXPORT jbyteArray JNICALL
-Java_com_theeasiestway_opus_Opus_convert___3S(JNIEnv *env, jobject thiz, jshortArray shorts) {
-    short *nativeShorts = env->GetShortArrayElements(shorts, 0);
-    jint length = env->GetArrayLength(shorts);
-
-    std::vector<uint8_t> bytes = SamplesConverter::convert(&nativeShorts, length);
-    int size = bytes.size();
-    if (!size) return nullptr;
-
-    jbyteArray result = env->NewByteArray(size);
-    env->SetByteArrayRegion(result, 0, size, (jbyte *) bytes.data());
-    env->ReleaseShortArrayElements(shorts, nativeShorts, 0);
-
-    return result;
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_theeasiestway_opus_Opus_convert___3S(JNIEnv *env, jobject, jshortArray shorts) {
+    return toArray(env, SamplesConverter::convert(toVector(env, shorts)));
 }

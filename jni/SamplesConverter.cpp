@@ -3,28 +3,22 @@
 //
 
 #include "SamplesConverter.h"
-#include "logger.h"
 
-std::vector<uint8_t> SamplesConverter::convert(short **array, int length) {
-    std::vector<uint8_t> result;
-    if (!array) return result;
-
-    for (int i = 0; i < length; ++i) {
-        uint8_t hi = (uint8_t) ((*array)[i] & 0xFF);
-        uint8_t low = (uint8_t) (((*array)[i] >> 8) & 0xFF);
-        result.push_back(hi);
-        result.push_back(low);
+std::vector<uint8_t> SamplesConverter::convert(const std::vector<short> &shorts) {
+    std::vector<uint8_t> result(shorts.size() * 2);
+    for (size_t i = 0; i < shorts.size(); ++i) {
+        result[2 * i] = (uint8_t) (shorts[i] & 0xFF);
+        result[2 * i + 1] = (uint8_t) ((shorts[i] >> 8) & 0xFF);
     }
     return result;
 }
 
-std::vector<short> SamplesConverter::convert(uint8_t **array, int length) {
-    std::vector<short> result;
-    if (!array) return result;
-
-    for (int i = 0; i < length; i += 2) {
-        short val = (short)(((*array)[i + 1]) << 8 | (*array)[i]);
-        result.push_back(val);
+std::vector<short> SamplesConverter::convert(const std::vector<uint8_t> &bytes) {
+    std::vector<short> result((bytes.size() + 1) / 2);
+    for (size_t i = 0; i < result.size(); ++i) {
+        uint8_t low = bytes[2 * i];
+        uint8_t high = 2 * i + 1 < bytes.size() ? bytes[2 * i + 1] : (uint8_t) 0;
+        result[i] = (short) (high << 8 | low);
     }
     return result;
 }
