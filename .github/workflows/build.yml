@@ -40,6 +40,15 @@ jobs:
       - name: Build Library
         run: gradle assembleRelease
 
+      - name: Check the 16 KB alignment
+        run: |
+          rm -rf /tmp/aar && unzip -q build/outputs/aar/android-opus-official-lts-release.aar -d /tmp/aar
+          for f in /tmp/aar/jni/*/*.so; do
+            align="$(readelf -lW "$f" | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')"
+            echo "${f#/tmp/aar/jni/}: $align"
+            test "$align" = "0x4000 " || { echo "not aligned to 16 KB"; exit 1; }
+          done
+
       - name: Create Release and Upload Asset
         if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: softprops/action-gh-release@v2
